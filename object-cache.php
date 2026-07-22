@@ -148,7 +148,7 @@ if ( class_exists( 'Memcached' ) ) {
 	function wp_cache_set_multi( $items, $expire = 0, $group = 'default' ) {
 		global $wp_object_cache;
 
-		$wp_object_cache->set_multi( $items, $expire = 0, $group = 'default' );
+		$wp_object_cache->set_multi( $items, $expire, $group );
 	}
 
 	/**

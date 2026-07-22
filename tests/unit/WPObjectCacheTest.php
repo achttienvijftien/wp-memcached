@@ -204,6 +204,19 @@ class WPObjectCacheTest extends TestCase {
 		$this->assertSame( 'value-c', $this->cache->get( 'c', 'np' ) );
 	}
 
+	public function test_wp_cache_set_multi_passes_the_caller_expiration_through() {
+		wp_cache_init();
+		wp_cache_set_multi( [ [ 'ttl-multi', 'v', 'grp' ] ], 1 );
+
+		$this->assertSame( 'v', $GLOBALS['wp_object_cache']->get( 'ttl-multi', 'grp' ) );
+
+		sleep( 2 );
+
+		$fresh = new WP_Object_Cache();
+		$this->assertFalse( $fresh->get( 'ttl-multi', 'grp', true, $found ), 'The one-second expiration must reach the server.' );
+		$this->assertFalse( $found );
+	}
+
 	public function test_flush_clears_the_server() {
 		$this->cache->set( 'wipe', 'v', 'grp' );
 

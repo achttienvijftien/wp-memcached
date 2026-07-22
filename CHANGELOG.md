@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `wp_cache_set_multi()` ignored its `$expire` and `$group` arguments (they were reassigned to their defaults in the delegation call), so caller-supplied expirations were silently dropped.
 - `get_multi()` was broken on ext-memcached 3.x: it used the removed three-argument `getMulti()` signature (`ArgumentCountError` on every call, verified on 3.4.0) and would crash on any cache miss via an `array_combine()` size mismatch; it also resolved the server bucket from a stale loop variable. Misses now return `false` per key and fetched values land in the runtime cache.
 
 ### Removed
