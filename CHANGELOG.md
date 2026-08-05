@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Modern batch cache API: `wp_cache_get_multiple()`, `wp_cache_set_multiple()`, `wp_cache_add_multiple()`, `wp_cache_delete_multiple()`, `wp_cache_flush_runtime()` and `wp_cache_supports()`. WordPress core's batch primes (meta, posts, terms, options) now reach memcached as single getMulti/setMulti round trips instead of the per-key compat fallback loops.
 - GitHub Actions CI: phpcs, PHPStan and the wp-env test suite run on every push and pull request.
 - PHPStan static analysis at level 6 with the WordPress extension, zero errors; run with `composer analyse`.
 - Test suite (PHPUnit) with a real memcached server: unit tests for the cache class and `wp_cache_*` functions, plus integration tests running the drop-in as the live object cache inside WordPress via `@wordpress/env`. Run with `pnpm test`.

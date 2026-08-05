@@ -59,6 +59,30 @@ class WPMemcachedIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 'pv', $fresh->get( 'wpmc_persist', 'wpmc_grp' ), 'Values must persist server-side across instances, as across requests.' );
 	}
 
+	public function test_batch_api_is_served_by_the_dropin_not_the_core_fallback() {
+		$rf = new ReflectionFunction( 'wp_cache_get_multiple' );
+		$this->assertStringEndsWith(
+			'wp-content/object-cache.php',
+			wp_normalize_path( (string) $rf->getFileName() ),
+			'wp_cache_get_multiple must come from the drop-in, not core\'s per-key compat shim.'
+		);
+
+		$this->assertTrue( wp_cache_supports( 'get_multiple' ) );
+	}
+
+	public function test_batch_roundtrip_through_the_wp_api() {
+		wp_cache_set_multiple( [ 'ba' => 1, 'bb' => 2 ], 'wpmc_grp' );
+
+		$this->assertSame(
+			[
+				'ba'      => 1,
+				'bb'      => 2,
+				'missing' => false,
+			],
+			wp_cache_get_multiple( [ 'ba', 'bb', 'missing' ], 'wpmc_grp' )
+		);
+	}
+
 	public function test_user_cache_group_is_global() {
 		$blog_key   = $GLOBALS['wp_object_cache']->key( 'x', 'some-blog-group' );
 		$global_key = $GLOBALS['wp_object_cache']->key( 'x', 'users' );

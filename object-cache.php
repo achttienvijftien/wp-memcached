@@ -152,6 +152,100 @@ if ( class_exists( 'Memcached' ) ) {
 	}
 
 	/**
+	 * Retrieves multiple values from the cache in one server round trip.
+	 *
+	 * @param array<int, int|string> $keys  Array of keys to fetch.
+	 * @param string                 $group Cache group.
+	 * @param bool                   $force Whether to bypass the runtime cache.
+	 *
+	 * @return array<int|string, mixed> Values keyed by the given keys, false for misses.
+	 */
+	function wp_cache_get_multiple( $keys, $group = '', $force = false ) {
+		global $wp_object_cache;
+
+		return $wp_object_cache->get_multiple( $keys, $group, $force );
+	}
+
+	/**
+	 * Stores multiple values in the cache in one server round trip.
+	 *
+	 * @param array<int|string, mixed> $data   Values keyed by cache key.
+	 * @param string                   $group  Cache group.
+	 * @param int                      $expire Expiration in seconds, 0 for the default.
+	 *
+	 * @return array<int|string, bool> Results keyed by the given keys.
+	 */
+	function wp_cache_set_multiple( array $data, $group = '', $expire = 0 ) {
+		global $wp_object_cache;
+
+		if ( defined( 'WP_INSTALLING' ) ) {
+			return $wp_object_cache->delete_multiple( array_keys( $data ), $group );
+		}
+
+		return $wp_object_cache->set_multiple( $data, $group, $expire );
+	}
+
+	/**
+	 * Adds multiple values to the cache for keys that are not already set.
+	 *
+	 * @param array<int|string, mixed> $data   Values keyed by cache key.
+	 * @param string                   $group  Cache group.
+	 * @param int                      $expire Expiration in seconds, 0 for the default.
+	 *
+	 * @return array<int|string, bool> Results keyed by the given keys.
+	 */
+	function wp_cache_add_multiple( array $data, $group = '', $expire = 0 ) {
+		global $wp_object_cache;
+
+		return $wp_object_cache->add_multiple( $data, $group, $expire );
+	}
+
+	/**
+	 * Deletes multiple keys from the cache.
+	 *
+	 * @param array<int, int|string> $keys  Array of keys to delete.
+	 * @param string                 $group Cache group.
+	 *
+	 * @return array<int|string, bool> Results keyed by the given keys.
+	 */
+	function wp_cache_delete_multiple( array $keys, $group = '' ) {
+		global $wp_object_cache;
+
+		return $wp_object_cache->delete_multiple( $keys, $group );
+	}
+
+	/**
+	 * Clears the in-process runtime cache without touching memcached.
+	 *
+	 * @return bool
+	 */
+	function wp_cache_flush_runtime() {
+		global $wp_object_cache;
+
+		return $wp_object_cache->flush_runtime();
+	}
+
+	/**
+	 * Tells WordPress core which object cache features this drop-in supports.
+	 *
+	 * @param string $feature Feature to check for.
+	 *
+	 * @return bool
+	 */
+	function wp_cache_supports( $feature ) {
+		switch ( $feature ) {
+			case 'get_multiple':
+			case 'set_multiple':
+			case 'add_multiple':
+			case 'delete_multiple':
+			case 'flush_runtime':
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/**
 	 * Initializes the global object cache instance.
 	 *
 	 * @return void
@@ -599,6 +693,195 @@ if ( class_exists( 'Memcached' ) ) {
 			}
 
 			return array_values( $return );
+		}
+
+		/**
+		 * Retrieves multiple values, serving from the runtime cache and batching the rest into one getMulti.
+		 *
+		 * @param array<int, int|string> $ids   Array of keys to fetch.
+		 * @param string                 $group Cache group.
+		 * @param bool                   $force Whether to bypass the runtime cache.
+		 *
+		 * @return array<int|string, mixed> Values keyed by the given keys, false for misses.
+		 */
+		public function get_multiple( $ids, $group = 'default', $force = false ): array {
+			if ( empty( $group ) ) {
+				$group = 'default';
+			}
+
+			$return = [];
+			$gets   = [];
+
+			foreach ( $ids as $id ) {
+				$key = $this->key( $id, $group );
+
+				if ( isset( $this->cache[ $key ] ) && ( ! $force || in_array( $group, $this->no_mc_groups, true ) ) ) {
+					++$this->stats['get'];
+
+					if ( 'checkthedatabaseplease' === $this->cache[ $key ] ) {
+						unset( $this->cache[ $key ] );
+						$return[ $id ] = false;
+					} elseif ( is_object( $this->cache[ $key ] ) ) {
+						$return[ $id ] = clone $this->cache[ $key ];
+					} else {
+						$return[ $id ] = $this->cache[ $key ];
+					}
+				} elseif ( in_array( $group, $this->no_mc_groups, true ) ) {
+					++$this->stats['miss'];
+					$this->cache[ $key ] = false;
+					$return[ $id ]       = false;
+				} else {
+					// Placeholder keeps the result in input order; the fetch loop below overwrites it.
+					$return[ $id ] = false;
+					$gets[ $id ]   = $key;
+				}
+			}
+
+			if ( ! empty( $gets ) ) {
+				$mc      =& $this->get_mc( $group );
+				$results = $mc->getMulti( array_values( $gets ) );
+
+				if ( ! is_array( $results ) ) {
+					$results = [];
+				}
+
+				foreach ( $gets as $id => $key ) {
+					if ( ! array_key_exists( $key, $results ) ) {
+						++$this->stats['miss'];
+						$return[ $id ] = false;
+						continue;
+					}
+
+					$value = $results[ $key ];
+					++$this->stats['get'];
+
+					if ( 'checkthedatabaseplease' === $value ) {
+						$return[ $id ] = false;
+						continue;
+					}
+
+					if ( empty( $value ) || ( is_int( $value ) && -1 === $value ) ) {
+						$value = false;
+					}
+
+					$this->cache[ $key ] = $value;
+
+					if ( is_object( $value ) ) {
+						$return[ $id ] = clone $value;
+					} else {
+						$return[ $id ] = $value;
+					}
+				}
+
+				if ( $this->debug ) {
+					$this->group_ops[ $group ][] = 'get_multiple ' . implode( ' ', array_keys( $gets ) );
+				}
+			}
+
+			return $return;
+		}
+
+		/**
+		 * Stores multiple values through one setMulti call.
+		 *
+		 * @param array<int|string, mixed> $data   Values keyed by cache key.
+		 * @param string                   $group  Cache group.
+		 * @param int                      $expire Expiration in seconds, 0 for the default.
+		 *
+		 * @return array<int|string, bool> Results keyed by the given keys.
+		 */
+		public function set_multiple( array $data, $group = 'default', $expire = 0 ): array {
+			if ( empty( $group ) ) {
+				$group = 'default';
+			}
+
+			$expire  = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$return  = [];
+			$sets    = [];
+			$set_ids = [];
+
+			foreach ( $data as $id => $value ) {
+				$key = $this->key( $id, $group );
+
+				if ( isset( $this->cache[ $key ] ) && 'checkthedatabaseplease' === $this->cache[ $key ] ) {
+					$return[ $id ] = false;
+					continue;
+				}
+
+				if ( is_object( $value ) ) {
+					$value = clone $value;
+				}
+
+				$this->cache[ $key ] = $value;
+				$return[ $id ]       = true;
+
+				if ( ! in_array( $group, $this->no_mc_groups, true ) ) {
+					$sets[ $key ]    = $value;
+					$set_ids[ $id ] = $key;
+				}
+			}
+
+			if ( ! empty( $sets ) ) {
+				$mc =& $this->get_mc( $group );
+
+				if ( false === $mc->setMulti( $sets, $expire ) ) {
+					// Values the server rejected must not linger in the runtime cache as phantom successes.
+					foreach ( $set_ids as $id => $key ) {
+						$return[ $id ] = false;
+						unset( $this->cache[ $key ] );
+					}
+				}
+			}
+
+			return $return;
+		}
+
+		/**
+		 * Adds multiple values, delegating to add() per key to preserve its add-if-absent semantics.
+		 *
+		 * @param array<int|string, mixed> $data   Values keyed by cache key.
+		 * @param string                   $group  Cache group.
+		 * @param int                      $expire Expiration in seconds, 0 for the default.
+		 *
+		 * @return array<int|string, bool> Results keyed by the given keys.
+		 */
+		public function add_multiple( array $data, $group = 'default', $expire = 0 ): array {
+			$return = [];
+
+			foreach ( $data as $id => $value ) {
+				$return[ $id ] = (bool) $this->add( $id, $value, $group, $expire );
+			}
+
+			return $return;
+		}
+
+		/**
+		 * Deletes multiple keys, delegating to delete() per key.
+		 *
+		 * @param array<int, int|string> $ids   Array of keys to delete.
+		 * @param string                 $group Cache group.
+		 *
+		 * @return array<int|string, bool> Results keyed by the given keys.
+		 */
+		public function delete_multiple( array $ids, $group = 'default' ): array {
+			$return = [];
+
+			foreach ( $ids as $id ) {
+				$return[ $id ] = (bool) $this->delete( $id, $group );
+			}
+
+			return $return;
+		}
+
+		/**
+		 * Clears the in-process runtime cache without touching memcached.
+		 *
+		 * @return bool
+		 */
+		public function flush_runtime(): bool {
+			$this->cache = [];
+
+			return true;
 		}
 
 		/**

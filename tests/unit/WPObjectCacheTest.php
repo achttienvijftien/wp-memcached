@@ -204,6 +204,145 @@ class WPObjectCacheTest extends TestCase {
 		$this->assertSame( 'value-c', $this->cache->get( 'c', 'np' ) );
 	}
 
+	public function test_get_multiple_serves_runtime_server_and_misses_keyed_by_input() {
+		$this->cache->set( 'rt', 'v-runtime', 'grp' );
+		$this->raw->set( $this->cache->key( 'srv', 'grp' ), 'v-server' );
+		$this->raw->set( $this->cache->key( 42, 'grp' ), 'v-int-key' );
+
+		$result = $this->cache->get_multiple( [ 'srv', 'rt', 42, 'missing' ], 'grp' );
+
+		$this->assertSame(
+			[
+				'srv'     => 'v-server',
+				'rt'      => 'v-runtime',
+				42        => 'v-int-key',
+				'missing' => false,
+			],
+			$result,
+			'Values must be keyed by the given keys, in input order, false for misses.'
+		);
+
+		// Fetched values must land in the runtime cache.
+		$this->raw->delete( $this->cache->key( 'srv', 'grp' ) );
+		$this->assertSame( 'v-server', $this->cache->get( 'srv', 'grp' ) );
+	}
+
+	public function test_get_multiple_respects_non_persistent_groups_and_force() {
+		$this->cache->add_non_persistent_groups( [ 'np' ] );
+		$this->cache->set( 'local', 'lv', 'np' );
+
+		$this->assertSame(
+			[
+				'local' => 'lv',
+				'nope'  => false,
+			],
+			$this->cache->get_multiple( [ 'local', 'nope' ], 'np' )
+		);
+
+		// Force must bypass the runtime cache and consult the server.
+		$this->cache->set( 'f', 'stale', 'grp' );
+		$this->raw->set( $this->cache->key( 'f', 'grp' ), 'fresh' );
+		$this->assertSame( [ 'f' => 'fresh' ], $this->cache->get_multiple( [ 'f' ], 'grp', true ) );
+	}
+
+	public function test_get_multiple_clears_a_runtime_sentinel_like_get() {
+		$key = $this->cache->key( 'sent', 'grp' );
+
+		$this->cache->cache[ $key ] = 'checkthedatabaseplease';
+
+		$this->assertSame( [ 'sent' => false ], $this->cache->get_multiple( [ 'sent' ], 'grp' ) );
+		$this->assertArrayNotHasKey( $key, $this->cache->cache, 'The sentinel must be evicted from the runtime cache.' );
+	}
+
+	public function test_set_multiple_reports_failure_and_rolls_back_the_runtime_cache() {
+		$backup                       = $GLOBALS['memcached_servers'];
+		$GLOBALS['memcached_servers'] = [ '127.0.0.1:11299' ];
+
+		try {
+			$broken = new WP_Object_Cache();
+
+			// 'a b' and 'ab' collide after key() whitespace stripping; both must still be reported as failed.
+			$result = $broken->set_multiple(
+				[
+					'x'   => 'v',
+					'a b' => 'first',
+					'ab'  => 'second',
+				],
+				'grp'
+			);
+
+			$this->assertSame(
+				[
+					'x'   => false,
+					'a b' => false,
+					'ab'  => false,
+				],
+				$result
+			);
+			$this->assertArrayNotHasKey( $broken->key( 'x', 'grp' ), $broken->cache, 'Rejected values must not linger in the runtime cache.' );
+			$this->assertArrayNotHasKey( $broken->key( 'ab', 'grp' ), $broken->cache );
+		} finally {
+			$GLOBALS['memcached_servers'] = $backup;
+		}
+	}
+
+	public function test_set_multiple_stores_through_one_setmulti() {
+		$this->cache->add_non_persistent_groups( [ 'np' ] );
+
+		$result = $this->cache->set_multiple(
+			[
+				'a' => 'va',
+				'b' => [ 'nested' => true ],
+			],
+			'grp'
+		);
+		$this->assertSame( [ 'a' => true, 'b' => true ], $result );
+		$this->assertSame( 'va', $this->raw->get( $this->cache->key( 'a', 'grp' ) ) );
+		$this->assertSame( [ 'nested' => true ], $this->raw->get( $this->cache->key( 'b', 'grp' ) ) );
+
+		$this->cache->set_multiple( [ 'c' => 'local' ], 'np' );
+		$this->assertFalse( $this->raw->get( $this->cache->key( 'c', 'np' ) ), 'Non-persistent values must not reach the server.' );
+		$this->assertSame( 'local', $this->cache->get( 'c', 'np' ) );
+	}
+
+	public function test_add_multiple_respects_existing_keys() {
+		$this->cache->set( 'taken', 'orig', 'grp' );
+
+		$result = $this->cache->add_multiple( [ 'taken' => 'other', 'free' => 'nv' ], 'grp' );
+
+		$this->assertSame( [ 'taken' => false, 'free' => true ], $result );
+		$this->assertSame( 'orig', $this->cache->get( 'taken', 'grp' ) );
+	}
+
+	public function test_delete_multiple_removes_keys() {
+		$this->cache->set( 'd1', 'v', 'grp' );
+		$this->cache->set( 'd2', 'v', 'grp' );
+
+		$result = $this->cache->delete_multiple( [ 'd1', 'd2', 'd3' ], 'grp' );
+
+		$this->assertSame( [ 'd1' => true, 'd2' => true, 'd3' => false ], $result );
+		$this->assertFalse( $this->raw->get( $this->cache->key( 'd1', 'grp' ) ) );
+	}
+
+	public function test_flush_runtime_clears_only_the_runtime_cache() {
+		$this->cache->set( 'kept', 'v', 'grp' );
+		$this->raw->delete( $this->cache->key( 'kept', 'grp' ) );
+		$this->raw->set( $this->cache->key( 'srv-only', 'grp' ), 'sv' );
+
+		$this->assertTrue( $this->cache->flush_runtime() );
+
+		$this->assertFalse( $this->cache->get( 'kept', 'grp' ), 'Runtime-only value must be gone after flush_runtime.' );
+		$this->assertSame( 'sv', $this->cache->get( 'srv-only', 'grp' ), 'Server values must survive flush_runtime.' );
+	}
+
+	public function test_wp_cache_supports_reports_the_implemented_features() {
+		foreach ( [ 'get_multiple', 'set_multiple', 'add_multiple', 'delete_multiple', 'flush_runtime' ] as $feature ) {
+			$this->assertTrue( wp_cache_supports( $feature ), "$feature must be supported" );
+		}
+
+		$this->assertFalse( wp_cache_supports( 'flush_group' ) );
+	}
+
 	public function test_wp_cache_set_multi_passes_the_caller_expiration_through() {
 		wp_cache_init();
 		wp_cache_set_multi( [ [ 'ttl-multi', 'v', 'grp' ] ], 1 );
