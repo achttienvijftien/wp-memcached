@@ -300,7 +300,41 @@ class WPObjectCacheTest extends TestCase {
 		}
 	}
 
-	public function test_set_multiple_stores_through_one_setmulti() {
+	public function test_set_multiple_reports_a_result_per_key() {
+		// Memcached rejects keys over 250 bytes, whatever their position in the batch.
+		$long = str_repeat( 'k', 300 );
+
+		$this->assertSame(
+			[
+				$long => false,
+				'ok'  => true,
+			],
+			$this->cache->set_multiple(
+				[
+					$long => 'v',
+					'ok'  => 'v',
+				],
+				'grp'
+			)
+		);
+		$this->assertSame(
+			[
+				'ok'  => true,
+				$long => false,
+			],
+			$this->cache->set_multiple(
+				[
+					'ok'  => 'v',
+					$long => 'v',
+				],
+				'grp'
+			)
+		);
+		$this->assertArrayNotHasKey( $this->cache->key( $long, 'grp' ), $this->cache->cache, 'A rejected value must not linger in the runtime cache.' );
+		$this->assertSame( 'v', $this->raw->get( $this->cache->key( 'ok', 'grp' ) ) );
+	}
+
+	public function test_set_multiple_stores_values_on_the_server() {
 		$this->cache->add_non_persistent_groups( [ 'np' ] );
 
 		$result = $this->cache->set_multiple(

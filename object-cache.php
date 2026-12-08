@@ -167,7 +167,7 @@ if ( class_exists( 'Memcached' ) ) {
 	}
 
 	/**
-	 * Stores multiple values in the cache in one server round trip.
+	 * Stores multiple values in the cache, reporting a result per key.
 	 *
 	 * @param array<int|string, mixed> $data   Values keyed by cache key.
 	 * @param string                   $group  Cache group.
@@ -782,7 +782,7 @@ if ( class_exists( 'Memcached' ) ) {
 		}
 
 		/**
-		 * Stores multiple values through one setMulti call.
+		 * Stores multiple values, writing per key so every key reports its own result.
 		 *
 		 * @param array<int|string, mixed> $data   Values keyed by cache key.
 		 * @param string                   $group  Cache group.
@@ -795,10 +795,10 @@ if ( class_exists( 'Memcached' ) ) {
 				$group = 'default';
 			}
 
-			$expire  = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
-			$return  = [];
-			$sets    = [];
-			$set_ids = [];
+			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$no_mc  = in_array( $group, $this->no_mc_groups, true );
+			$mc     =& $this->get_mc( $group );
+			$return = [];
 
 			foreach ( $data as $id => $value ) {
 				$key = $this->key( $id, $group );
@@ -812,24 +812,14 @@ if ( class_exists( 'Memcached' ) ) {
 					$value = clone $value;
 				}
 
-				$this->cache[ $key ] = $value;
-				$return[ $id ]       = true;
+				// setMulti reports only its last write and loops per key internally anyway, so write per key.
+				$return[ $id ] = $no_mc || $mc->set( $key, $value, $expire );
 
-				if ( ! in_array( $group, $this->no_mc_groups, true ) ) {
-					$sets[ $key ]   = $value;
-					$set_ids[ $id ] = $key;
-				}
-			}
-
-			if ( ! empty( $sets ) ) {
-				$mc =& $this->get_mc( $group );
-
-				if ( false === $mc->setMulti( $sets, $expire ) ) {
-					// Values the server rejected must not linger in the runtime cache as phantom successes.
-					foreach ( $set_ids as $id => $key ) {
-						$return[ $id ] = false;
-						unset( $this->cache[ $key ] );
-					}
+				// Values the server rejected must not linger in the runtime cache as phantom successes.
+				if ( $return[ $id ] ) {
+					$this->cache[ $key ] = $value;
+				} else {
+					unset( $this->cache[ $key ] );
 				}
 			}
 
