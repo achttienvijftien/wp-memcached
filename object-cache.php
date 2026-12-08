@@ -867,12 +867,13 @@ if ( class_exists( 'Memcached' ) ) {
 		}
 
 		/**
-		 * Clears the in-process runtime cache without touching memcached.
+		 * Clears the in-process runtime cache and debug log without touching memcached.
 		 *
 		 * @return bool
 		 */
 		public function flush_runtime(): bool {
-			$this->cache = [];
+			$this->cache     = [];
+			$this->group_ops = [];
 
 			return true;
 		}

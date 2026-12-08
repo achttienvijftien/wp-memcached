@@ -388,6 +388,17 @@ class WPObjectCacheTest extends TestCase {
 		$this->assertSame( 'sv', $this->cache->get( 'srv-only', 'grp' ), 'Server values must survive flush_runtime.' );
 	}
 
+	public function test_flush_runtime_clears_the_debug_log() {
+		$this->cache->debug = true;
+		$this->cache->set( 'logged', 'v', 'grp' );
+		$this->cache->get( 'logged', 'grp' );
+		$this->assertNotSame( [], $this->cache->group_ops );
+
+		$this->cache->flush_runtime();
+
+		$this->assertSame( [], $this->cache->group_ops, 'Long-running processes rely on flush_runtime to release the op log.' );
+	}
+
 	public function test_wp_cache_supports_reports_the_implemented_features() {
 		foreach ( [ 'get_multiple', 'set_multiple', 'add_multiple', 'delete_multiple', 'flush_runtime' ] as $feature ) {
 			$this->assertTrue( wp_cache_supports( $feature ), "$feature must be supported" );
