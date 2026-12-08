@@ -320,7 +320,7 @@ class WPObjectCacheTest extends TestCase {
 		$this->assertArrayNotHasKey( $key, $this->cache->cache, 'The sentinel must be evicted from the runtime cache.' );
 	}
 
-	public function test_set_multiple_reports_failure_and_rolls_back_the_runtime_cache() {
+	public function test_set_multiple_reports_failure_for_every_key() {
 		$backup                       = $GLOBALS['memcached_servers'];
 		$GLOBALS['memcached_servers'] = [ '127.0.0.1:11299' ];
 
@@ -345,8 +345,7 @@ class WPObjectCacheTest extends TestCase {
 				],
 				$result
 			);
-			$this->assertArrayNotHasKey( $broken->key( 'x', 'grp' ), $broken->cache, 'Rejected values must not linger in the runtime cache.' );
-			$this->assertArrayNotHasKey( $broken->key( 'ab', 'grp' ), $broken->cache );
+			$this->assertSame( 'v', $broken->get( 'x', 'grp' ), 'A failed write stays readable for the rest of the request, as with set().' );
 		} finally {
 			$GLOBALS['memcached_servers'] = $backup;
 		}
@@ -382,7 +381,6 @@ class WPObjectCacheTest extends TestCase {
 				'grp'
 			)
 		);
-		$this->assertArrayNotHasKey( $this->cache->key( $long, 'grp' ), $this->cache->cache, 'A rejected value must not linger in the runtime cache.' );
 		$this->assertSame( 'v', $this->raw->get( $this->cache->key( 'ok', 'grp' ) ) );
 	}
 

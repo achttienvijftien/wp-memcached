@@ -782,7 +782,7 @@ if ( class_exists( 'Memcached' ) ) {
 		}
 
 		/**
-		 * Stores multiple values, writing per key so every key reports its own result.
+		 * Stores multiple values, delegating to set() per key so every key reports its own result.
 		 *
 		 * @param array<int|string, mixed> $data   Values keyed by cache key.
 		 * @param string                   $group  Cache group.
@@ -795,32 +795,11 @@ if ( class_exists( 'Memcached' ) ) {
 				$group = 'default';
 			}
 
-			$expire = $this->expiration( $expire );
-			$no_mc  = in_array( $group, $this->no_mc_groups, true );
-			$mc     =& $this->get_mc( $group );
 			$return = [];
 
+			// setMulti reports only its last write and loops per key internally anyway, so write per key.
 			foreach ( $data as $id => $value ) {
-				$key = $this->key( $id, $group );
-
-				if ( isset( $this->cache[ $key ] ) && 'checkthedatabaseplease' === $this->cache[ $key ] ) {
-					$return[ $id ] = false;
-					continue;
-				}
-
-				if ( is_object( $value ) ) {
-					$value = clone $value;
-				}
-
-				// setMulti reports only its last write and loops per key internally anyway, so write per key.
-				$return[ $id ] = $no_mc || $mc->set( $key, $value, $expire );
-
-				// Values the server rejected must not linger in the runtime cache as phantom successes.
-				if ( $return[ $id ] ) {
-					$this->cache[ $key ] = $value;
-				} else {
-					unset( $this->cache[ $key ] );
-				}
+				$return[ $id ] = $this->set( $id, $value, $group, $expire );
 			}
 
 			return $return;
