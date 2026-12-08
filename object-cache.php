@@ -816,7 +816,7 @@ if ( class_exists( 'Memcached' ) ) {
 				$return[ $id ]       = true;
 
 				if ( ! in_array( $group, $this->no_mc_groups, true ) ) {
-					$sets[ $key ]    = $value;
+					$sets[ $key ]   = $value;
 					$set_ids[ $id ] = $key;
 				}
 			}
