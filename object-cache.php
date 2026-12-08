@@ -611,12 +611,13 @@ if ( class_exists( 'Memcached' ) ) {
 				$this->cache[ $key ] = $value;
 			} else {
 				$value = $mc->get( $key );
-				if ( empty( $value ) || ( is_int( $value ) && -1 === $value ) ) {
+				$found = Memcached::RES_SUCCESS === $mc->getResultCode();
+
+				// The result code decides a hit, so stored empty values are returned as stored.
+				if ( ! $found ) {
 					$value = false;
-					$found = Memcached::RES_NOTFOUND !== $mc->getResultCode();
-				} else {
-					$found = true;
 				}
+
 				$this->cache[ $key ] = $value;
 			}
 
@@ -761,10 +762,6 @@ if ( class_exists( 'Memcached' ) ) {
 					if ( 'checkthedatabaseplease' === $value ) {
 						$return[ $id ] = false;
 						continue;
-					}
-
-					if ( empty( $value ) || ( is_int( $value ) && -1 === $value ) ) {
-						$value = false;
 					}
 
 					$this->cache[ $key ] = $value;

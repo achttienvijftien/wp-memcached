@@ -110,6 +110,40 @@ class WPObjectCacheTest extends TestCase {
 		$this->assertTrue( $found, 'A stored false is found, not a miss.' );
 	}
 
+	public function test_stored_empty_values_are_hits_and_returned_as_stored() {
+		$empties = [
+			'arr'  => [],
+			'zero' => 0,
+			'str'  => '',
+			'neg'  => -1,
+		];
+		$this->cache->set_multiple( $empties, 'grp' );
+
+		// Core caches empty values on purpose; returning false for them forces a database query on every request.
+		$fresh = new WP_Object_Cache();
+		$this->assertSame( $empties, $fresh->get_multiple( array_keys( $empties ), 'grp' ) );
+
+		foreach ( $empties as $id => $value ) {
+			$fresh = new WP_Object_Cache();
+			$this->assertSame( $value, $fresh->get( $id, 'grp', false, $found ) );
+			$this->assertTrue( $found, "A stored empty value ($id) is found, not a miss." );
+		}
+	}
+
+	public function test_a_server_failure_is_a_miss() {
+		$backup                       = $GLOBALS['memcached_servers'];
+		$GLOBALS['memcached_servers'] = [ '127.0.0.1:11299' ];
+
+		try {
+			$broken = new WP_Object_Cache();
+
+			$this->assertFalse( $broken->get( 'k', 'grp', false, $found ) );
+			$this->assertFalse( $found, 'An unreachable server must not report the key as found.' );
+		} finally {
+			$GLOBALS['memcached_servers'] = $backup;
+		}
+	}
+
 	public function test_runtime_cache_serves_without_server_round_trip() {
 		$this->cache->set( 'rt', 'value', 'grp' );
 		$this->raw->delete( $this->cache->key( 'rt', 'grp' ) );
