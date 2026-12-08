@@ -185,6 +185,19 @@ class WPObjectCacheTest extends TestCase {
 		$this->assertSame( 'v', $this->cache->get( 'forever', 'grp', true ) );
 	}
 
+	public function test_expiration_above_30_days_is_stored() {
+		// Memcached reads more than 30 days as a Unix timestamp, so a raw one-year TTL would expire at once.
+		$this->cache->set( 'longlived', 'v', 'grp', YEAR_IN_SECONDS );
+		$this->cache->set_multiple( [ 'longlived-batch' => 'v' ], 'grp', YEAR_IN_SECONDS );
+
+		$this->assertSame( 'v', $this->raw->get( $this->cache->key( 'longlived', 'grp' ) ) );
+		$this->assertSame( 'v', $this->raw->get( $this->cache->key( 'longlived-batch', 'grp' ) ) );
+
+		// A caller-supplied future timestamp must pass through unchanged.
+		$this->cache->set( 'absolute', 'v', 'grp', time() + 60 );
+		$this->assertSame( 'v', $this->raw->get( $this->cache->key( 'absolute', 'grp' ) ) );
+	}
+
 	public function test_sentinel_value_is_not_cached_and_blocks_set() {
 		$key = $this->cache->key( 'sent', 'grp' );
 		$this->raw->set( $key, 'checkthedatabaseplease' );

@@ -440,7 +440,7 @@ if ( class_exists( 'Memcached' ) ) {
 			}
 
 			$mc     =& $this->get_mc( $group );
-			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$expire = $this->expiration( $expire );
 			$result = $mc->add( $key, $data, $expire );
 
 			if ( false !== $result ) {
@@ -798,7 +798,7 @@ if ( class_exists( 'Memcached' ) ) {
 				$group = 'default';
 			}
 
-			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$expire = $this->expiration( $expire );
 			$no_mc  = in_array( $group, $this->no_mc_groups, true );
 			$mc     =& $this->get_mc( $group );
 			$return = [];
@@ -879,6 +879,20 @@ if ( class_exists( 'Memcached' ) ) {
 		}
 
 		/**
+		 * Normalizes an expiration so memcached does not read more than 30 days as a past timestamp.
+		 *
+		 * @param int $expire Expiration in seconds, 0 for the default.
+		 *
+		 * @return int
+		 */
+		private function expiration( $expire ): int {
+			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+
+			// Above 30 days memcached expects a Unix timestamp; a value beyond now already is one.
+			return ( $expire > 2592000 && $expire <= time() ) ? $expire + time() : $expire;
+		}
+
+		/**
 		 * Builds the full memcached key for a key and group pair.
 		 *
 		 * @param string $key   Cache key.
@@ -912,7 +926,7 @@ if ( class_exists( 'Memcached' ) ) {
 		 */
 		public function replace( $id, $data, $group = 'default', $expire = 0 ): bool {
 			$key    = $this->key( $id, $group );
-			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$expire = $this->expiration( $expire );
 			$mc     =& $this->get_mc( $group );
 
 			if ( is_object( $data ) ) {
@@ -953,7 +967,7 @@ if ( class_exists( 'Memcached' ) ) {
 				return true;
 			}
 
-			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$expire = $this->expiration( $expire );
 			$mc     =& $this->get_mc( $group );
 			$result = $mc->set( $key, $data, $expire );
 
@@ -972,7 +986,7 @@ if ( class_exists( 'Memcached' ) ) {
 		public function set_multi( $items, $expire = 0, $group = 'default' ): void {
 			$sets   = [];
 			$mc     =& $this->get_mc( $group );
-			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$expire = $this->expiration( $expire );
 
 			foreach ( $items as $i => $item ) {
 				if ( empty( $item[2] ) ) {
