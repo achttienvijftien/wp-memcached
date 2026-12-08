@@ -876,20 +876,6 @@ if ( class_exists( 'Memcached' ) ) {
 		}
 
 		/**
-		 * Normalizes an expiration so memcached does not read more than 30 days as a past timestamp.
-		 *
-		 * @param int $expire Expiration in seconds, 0 for the default.
-		 *
-		 * @return int
-		 */
-		private function expiration( $expire ): int {
-			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
-
-			// Above 30 days memcached expects a Unix timestamp; a value beyond now already is one.
-			return ( $expire > 2592000 && $expire <= time() ) ? $expire + time() : $expire;
-		}
-
-		/**
 		 * Builds the full memcached key for a key and group pair.
 		 *
 		 * @param string $key   Cache key.
@@ -1016,6 +1002,23 @@ if ( class_exists( 'Memcached' ) ) {
 		}
 
 		/**
+		 * Normalizes an expiration so memcached does not read more than 30 days as a past timestamp.
+		 *
+		 * @param int $expire Expiration in seconds, 0 for the default.
+		 *
+		 * @return int
+		 */
+		private function expiration( $expire ): int {
+			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+
+			// Above 30 days memcached expects a Unix timestamp; a value beyond now already is one.
+			$thirty_days     = 30 * DAY_IN_SECONDS;
+			$is_relative_ttl = $expire <= time();
+
+			return ( $expire > $thirty_days && $is_relative_ttl ) ? time() + $expire : $expire;
+		}
+
+		/**
 		 * Wraps a logged operation line in a colored span for debug output.
 		 *
 		 * @param string $line Logged operation line.
@@ -1120,45 +1123,7 @@ if ( class_exists( 'Memcached' ) ) {
 			}
 
 			foreach ( $buckets as $bucket => $servers ) {
-				$servers = (array) $servers;
-				$timeout = defined( 'WP_MEMCACHED_CONNECT_TIMEOUT' ) ? (int) WP_MEMCACHED_CONNECT_TIMEOUT : 500;
-				$options = [
-					Memcached::OPT_TCP_NODELAY          => true,
-					Memcached::OPT_LIBKETAMA_COMPATIBLE => true,
-					Memcached::OPT_CONNECT_TIMEOUT      => $timeout,
-				];
-
-				// Runs before plugins load; register via the pre-initialized $wp_filter global in wp-config to use it.
-				if ( function_exists( 'apply_filters' ) ) {
-					$filtered = apply_filters( 'wp_memcached/client_options', $options, $bucket );
-					$options  = is_array( $filtered ) ? $filtered : $options;
-				}
-
-				// Servers and options are part of the persistent id so a config change gets a fresh handle.
-				$config_hash         = md5( implode( ',', $servers ) . '|' . http_build_query( $options ) );
-				$this->mc[ $bucket ] = new Memcached( 'wp-' . $bucket . '-' . $config_hash );
-
-				// Persistent instances keep their server list and options across requests, so configure them only once.
-				if ( ! count( $this->mc[ $bucket ]->getServerList() ) ) {
-					$this->mc[ $bucket ]->setOptions( $options );
-
-					$instances = [];
-					foreach ( $servers as $server ) {
-						$parts = explode( ':', $server );
-						$node  = $parts[0];
-						$port  = $parts[1] ?? '';
-						if ( empty( $port ) ) {
-							$port = ini_get( 'memcache.default_port' );
-						}
-						$port = intval( $port );
-						if ( ! $port ) {
-							$port = 11211;
-						}
-
-						$instances[] = [ $node, $port, 1 ];
-					}
-					$this->mc[ $bucket ]->addServers( $instances );
-				}
+				$this->mc[ $bucket ] = $this->client_for( $bucket, (array) $servers );
 			}
 
 			global $blog_id, $table_prefix;
@@ -1172,6 +1137,73 @@ if ( class_exists( 'Memcached' ) ) {
 
 			$this->cache_hits   =& $this->stats['get'];
 			$this->cache_misses =& $this->stats['miss'];
+		}
+
+		/**
+		 * The persistent client for a bucket, configured on its first use in a php-fpm worker.
+		 *
+		 * @param int|string $bucket  Bucket name.
+		 * @param string[]   $servers Servers as host:port strings.
+		 *
+		 * @return Memcached
+		 */
+		private function client_for( $bucket, array $servers ): Memcached {
+			$options = $this->client_options( $bucket );
+
+			// Servers and options are part of the persistent id so a config change gets a fresh handle.
+			$config_hash = md5( implode( ',', $servers ) . '|' . http_build_query( $options ) );
+			$client      = new Memcached( 'wp-' . $bucket . '-' . $config_hash );
+
+			// Persistent instances keep their server list and options across requests, so configure them only once.
+			if ( count( $client->getServerList() ) ) {
+				return $client;
+			}
+
+			$client->setOptions( $options );
+
+			$instances = [];
+			foreach ( $servers as $server ) {
+				$parts = explode( ':', $server );
+				$node  = $parts[0];
+				$port  = $parts[1] ?? '';
+				if ( empty( $port ) ) {
+					$port = ini_get( 'memcache.default_port' );
+				}
+				$port = intval( $port );
+				if ( ! $port ) {
+					$port = 11211;
+				}
+
+				$instances[] = [ $node, $port, 1 ];
+			}
+			$client->addServers( $instances );
+
+			return $client;
+		}
+
+		/**
+		 * The client options for a bucket: the tuned defaults passed through the wp_memcached/client_options filter.
+		 *
+		 * @param int|string $bucket Bucket name.
+		 *
+		 * @return array<int, mixed>
+		 */
+		private function client_options( $bucket ): array {
+			$timeout = defined( 'WP_MEMCACHED_CONNECT_TIMEOUT' ) ? (int) WP_MEMCACHED_CONNECT_TIMEOUT : 500;
+			$options = [
+				Memcached::OPT_TCP_NODELAY          => true,
+				Memcached::OPT_LIBKETAMA_COMPATIBLE => true,
+				Memcached::OPT_CONNECT_TIMEOUT      => $timeout,
+			];
+
+			// Runs before plugins load; register via the pre-initialized $wp_filter global in wp-config to use it.
+			if ( ! function_exists( 'apply_filters' ) ) {
+				return $options;
+			}
+
+			$filtered = apply_filters( 'wp_memcached/client_options', $options, $bucket );
+
+			return is_array( $filtered ) ? $filtered : $options;
 		}
 	}
 } elseif ( function_exists( 'wp_using_ext_object_cache' ) ) {
