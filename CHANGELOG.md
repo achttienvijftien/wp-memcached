@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Persistent memcached connections with a tuned client (TCP_NODELAY, ketama hashing, 500ms connect timeout, overridable via `WP_MEMCACHED_CONNECT_TIMEOUT` or the `wp_memcached/client_options` filter, pre-registered via the `$wp_filter` global since the drop-in constructs before plugins load), configured once per php-fpm worker instead of a new TCP connection per request. The server list and the options are part of the persistent id, so a config change gets a fresh handle without a php-fpm restart and installs sharing a php-fpm pool never share a differently configured handle. Note for multi-server bucket configurations only: ketama changes key placement, so a rolling deploy mixes distributions; single-server setups (all current consumers) are unaffected.
 - Modern batch cache API: `wp_cache_get_multiple()`, `wp_cache_set_multiple()`, `wp_cache_add_multiple()`, `wp_cache_delete_multiple()`, `wp_cache_flush_runtime()` and `wp_cache_supports()`. WordPress core's batch primes (meta, posts, terms, options) now reach memcached as single getMulti/setMulti round trips instead of the per-key compat fallback loops.
 - GitHub Actions CI: phpcs, PHPStan and the wp-env test suite run on every push and pull request.
 - PHPStan static analysis at level 6 with the WordPress extension, zero errors; run with `composer analyse`.

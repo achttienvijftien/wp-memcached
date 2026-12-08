@@ -1115,24 +1115,45 @@ if ( class_exists( 'Memcached' ) ) {
 			}
 
 			foreach ( $buckets as $bucket => $servers ) {
-				$this->mc[ $bucket ] = new Memcached();
+				$servers = (array) $servers;
+				$timeout = defined( 'WP_MEMCACHED_CONNECT_TIMEOUT' ) ? (int) WP_MEMCACHED_CONNECT_TIMEOUT : 500;
+				$options = [
+					Memcached::OPT_TCP_NODELAY          => true,
+					Memcached::OPT_LIBKETAMA_COMPATIBLE => true,
+					Memcached::OPT_CONNECT_TIMEOUT      => $timeout,
+				];
 
-				$instances = [];
-				foreach ( $servers as $server ) {
-					$parts = explode( ':', $server );
-					$node  = $parts[0];
-					$port  = $parts[1] ?? '';
-					if ( empty( $port ) ) {
-						$port = ini_get( 'memcache.default_port' );
-					}
-					$port = intval( $port );
-					if ( ! $port ) {
-						$port = 11211;
-					}
-
-					$instances[] = [ $node, $port, 1 ];
+				// Runs before plugins load; register via the pre-initialized $wp_filter global in wp-config to use it.
+				if ( function_exists( 'apply_filters' ) ) {
+					$filtered = apply_filters( 'wp_memcached/client_options', $options, $bucket );
+					$options  = is_array( $filtered ) ? $filtered : $options;
 				}
-				$this->mc[ $bucket ]->addServers( $instances );
+
+				// Servers and options are part of the persistent id so a config change gets a fresh handle.
+				$config_hash         = md5( implode( ',', $servers ) . '|' . http_build_query( $options ) );
+				$this->mc[ $bucket ] = new Memcached( 'wp-' . $bucket . '-' . $config_hash );
+
+				// Persistent instances keep their server list and options across requests, so configure them only once.
+				if ( ! count( $this->mc[ $bucket ]->getServerList() ) ) {
+					$this->mc[ $bucket ]->setOptions( $options );
+
+					$instances = [];
+					foreach ( $servers as $server ) {
+						$parts = explode( ':', $server );
+						$node  = $parts[0];
+						$port  = $parts[1] ?? '';
+						if ( empty( $port ) ) {
+							$port = ini_get( 'memcache.default_port' );
+						}
+						$port = intval( $port );
+						if ( ! $port ) {
+							$port = 11211;
+						}
+
+						$instances[] = [ $node, $port, 1 ];
+					}
+					$this->mc[ $bucket ]->addServers( $instances );
+				}
 			}
 
 			global $blog_id, $table_prefix;

@@ -52,6 +52,20 @@ class WPObjectCacheTest extends TestCase {
 		return WP_CACHE_KEY_SALT . $GLOBALS['table_prefix'] . ":$group:$id";
 	}
 
+	/**
+	 * Returns the default bucket's Memcached client of a cache instance.
+	 *
+	 * @param WP_Object_Cache $cache Cache instance.
+	 *
+	 * @return Memcached
+	 */
+	private function default_client( WP_Object_Cache $cache ) {
+		$prop = new ReflectionProperty( WP_Object_Cache::class, 'mc' );
+		$prop->setAccessible( true );
+
+		return $prop->getValue( $cache )['default'];
+	}
+
 	public function test_key_applies_salt_and_blog_prefix() {
 		$this->assertSame( $this->expected_key( 'key', 'group' ), $this->cache->key( 'key', 'group' ) );
 	}
@@ -388,6 +402,74 @@ class WPObjectCacheTest extends TestCase {
 			[ 'va', 'vs' ],
 			$this->cache->get_multi( [ [ 'server-side', 'grp' ], [ 'a', 'grp' ] ] )
 		);
+	}
+
+	public function test_client_is_persistent_and_tuned() {
+		new WP_Object_Cache();
+		$mc = $this->default_client( new WP_Object_Cache() );
+
+		$this->assertTrue( $mc->isPersistent(), 'The connection must use a persistent id.' );
+		$this->assertCount( 1, $mc->getServerList(), 'Reconfiguring a persistent instance must not duplicate servers.' );
+		$this->assertSame( 1, (int) $mc->getOption( Memcached::OPT_TCP_NODELAY ) );
+		$this->assertSame( 1, (int) $mc->getOption( Memcached::OPT_LIBKETAMA_COMPATIBLE ) );
+		$this->assertSame( 500, (int) $mc->getOption( Memcached::OPT_CONNECT_TIMEOUT ) );
+
+		// Configure-once proof: a changed option on the persistent handle must survive another construction.
+		$mc->setOption( Memcached::OPT_CONNECT_TIMEOUT, 750 );
+
+		try {
+			new WP_Object_Cache();
+			$this->assertSame( 750, (int) $mc->getOption( Memcached::OPT_CONNECT_TIMEOUT ), 'Options must not be reapplied on reuse.' );
+		} finally {
+			$mc->setOption( Memcached::OPT_CONNECT_TIMEOUT, 500 );
+		}
+	}
+
+	public function test_filtered_client_options_get_their_own_handle() {
+		$override = static function ( $options ) {
+			$options[ Memcached::OPT_CONNECT_TIMEOUT ] = 650;
+
+			return $options;
+		};
+		add_filter( 'wp_memcached/client_options', $override );
+
+		try {
+			$filtered = $this->default_client( new WP_Object_Cache() );
+		} finally {
+			remove_filter( 'wp_memcached/client_options', $override );
+		}
+
+		$this->assertSame( 650, (int) $filtered->getOption( Memcached::OPT_CONNECT_TIMEOUT ) );
+
+		// Same server list, other options: the unfiltered handle must be untouched by the filtered one.
+		$default = $this->default_client( new WP_Object_Cache() );
+		$this->assertSame( 500, (int) $default->getOption( Memcached::OPT_CONNECT_TIMEOUT ) );
+	}
+
+	public function test_client_options_filter_returning_a_non_array_keeps_the_defaults() {
+		add_filter( 'wp_memcached/client_options', '__return_null' );
+
+		try {
+			$mc = $this->default_client( new WP_Object_Cache() );
+		} finally {
+			remove_filter( 'wp_memcached/client_options', '__return_null' );
+		}
+
+		$this->assertSame( 500, (int) $mc->getOption( Memcached::OPT_CONNECT_TIMEOUT ) );
+		$this->assertSame( 1, (int) $mc->getOption( Memcached::OPT_TCP_NODELAY ) );
+	}
+
+	public function test_a_string_server_list_is_accepted() {
+		$backup                       = $GLOBALS['memcached_servers'];
+		$GLOBALS['memcached_servers'] = [ 'default' => '127.0.0.1:11211' ];
+
+		try {
+			$cache = new WP_Object_Cache();
+		} finally {
+			$GLOBALS['memcached_servers'] = $backup;
+		}
+
+		$this->assertTrue( $cache->set( 'string-config', 'v', 'grp' ) );
 	}
 
 	public function test_group_ops_are_only_recorded_when_debugging() {
