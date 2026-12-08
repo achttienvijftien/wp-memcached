@@ -148,7 +148,101 @@ if ( class_exists( 'Memcached' ) ) {
 	function wp_cache_set_multi( $items, $expire = 0, $group = 'default' ) {
 		global $wp_object_cache;
 
-		$wp_object_cache->set_multi( $items, $expire = 0, $group = 'default' );
+		$wp_object_cache->set_multi( $items, $expire, $group );
+	}
+
+	/**
+	 * Retrieves multiple values from the cache in one server round trip.
+	 *
+	 * @param array<int, int|string> $keys  Array of keys to fetch.
+	 * @param string                 $group Cache group.
+	 * @param bool                   $force Whether to bypass the runtime cache.
+	 *
+	 * @return array<int|string, mixed> Values keyed by the given keys, false for misses.
+	 */
+	function wp_cache_get_multiple( $keys, $group = '', $force = false ) {
+		global $wp_object_cache;
+
+		return $wp_object_cache->get_multiple( $keys, $group, $force );
+	}
+
+	/**
+	 * Stores multiple values in the cache, reporting a result per key.
+	 *
+	 * @param array<int|string, mixed> $data   Values keyed by cache key.
+	 * @param string                   $group  Cache group.
+	 * @param int                      $expire Expiration in seconds, 0 for the default.
+	 *
+	 * @return array<int|string, bool> Results keyed by the given keys.
+	 */
+	function wp_cache_set_multiple( array $data, $group = '', $expire = 0 ) {
+		global $wp_object_cache;
+
+		if ( defined( 'WP_INSTALLING' ) ) {
+			return $wp_object_cache->delete_multiple( array_keys( $data ), $group );
+		}
+
+		return $wp_object_cache->set_multiple( $data, $group, $expire );
+	}
+
+	/**
+	 * Adds multiple values to the cache for keys that are not already set.
+	 *
+	 * @param array<int|string, mixed> $data   Values keyed by cache key.
+	 * @param string                   $group  Cache group.
+	 * @param int                      $expire Expiration in seconds, 0 for the default.
+	 *
+	 * @return array<int|string, bool> Results keyed by the given keys.
+	 */
+	function wp_cache_add_multiple( array $data, $group = '', $expire = 0 ) {
+		global $wp_object_cache;
+
+		return $wp_object_cache->add_multiple( $data, $group, $expire );
+	}
+
+	/**
+	 * Deletes multiple keys from the cache.
+	 *
+	 * @param array<int, int|string> $keys  Array of keys to delete.
+	 * @param string                 $group Cache group.
+	 *
+	 * @return array<int|string, bool> Results keyed by the given keys.
+	 */
+	function wp_cache_delete_multiple( array $keys, $group = '' ) {
+		global $wp_object_cache;
+
+		return $wp_object_cache->delete_multiple( $keys, $group );
+	}
+
+	/**
+	 * Clears the in-process runtime cache without touching memcached.
+	 *
+	 * @return bool
+	 */
+	function wp_cache_flush_runtime() {
+		global $wp_object_cache;
+
+		return $wp_object_cache->flush_runtime();
+	}
+
+	/**
+	 * Tells WordPress core which object cache features this drop-in supports.
+	 *
+	 * @param string $feature Feature to check for.
+	 *
+	 * @return bool
+	 */
+	function wp_cache_supports( $feature ) {
+		switch ( $feature ) {
+			case 'get_multiple':
+			case 'set_multiple':
+			case 'add_multiple':
+			case 'delete_multiple':
+			case 'flush_runtime':
+				return true;
+			default:
+				return false;
+		}
 	}
 
 	/**
@@ -346,7 +440,7 @@ if ( class_exists( 'Memcached' ) ) {
 			}
 
 			$mc     =& $this->get_mc( $group );
-			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$expire = $this->expiration( $expire );
 			$result = $mc->add( $key, $data, $expire );
 
 			if ( false !== $result ) {
@@ -517,12 +611,13 @@ if ( class_exists( 'Memcached' ) ) {
 				$this->cache[ $key ] = $value;
 			} else {
 				$value = $mc->get( $key );
-				if ( empty( $value ) || ( is_int( $value ) && -1 === $value ) ) {
+				$found = Memcached::RES_SUCCESS === $mc->getResultCode();
+
+				// The result code decides a hit, so stored empty values are returned as stored.
+				if ( ! $found ) {
 					$value = false;
-					$found = Memcached::RES_NOTFOUND !== $mc->getResultCode();
-				} else {
-					$found = true;
 				}
+
 				$this->cache[ $key ] = $value;
 			}
 
@@ -602,6 +697,164 @@ if ( class_exists( 'Memcached' ) ) {
 		}
 
 		/**
+		 * Retrieves multiple values, serving from the runtime cache and batching the rest into one getMulti.
+		 *
+		 * @param array<int, int|string> $ids   Array of keys to fetch.
+		 * @param string                 $group Cache group.
+		 * @param bool                   $force Whether to bypass the runtime cache.
+		 *
+		 * @return array<int|string, mixed> Values keyed by the given keys, false for misses.
+		 */
+		public function get_multiple( $ids, $group = 'default', $force = false ): array {
+			if ( empty( $group ) ) {
+				$group = 'default';
+			}
+
+			$return = [];
+			$gets   = [];
+
+			foreach ( $ids as $id ) {
+				$key = $this->key( $id, $group );
+
+				if ( isset( $this->cache[ $key ] ) && ( ! $force || in_array( $group, $this->no_mc_groups, true ) ) ) {
+					++$this->stats['get'];
+
+					if ( 'checkthedatabaseplease' === $this->cache[ $key ] ) {
+						unset( $this->cache[ $key ] );
+						$return[ $id ] = false;
+					} elseif ( is_object( $this->cache[ $key ] ) ) {
+						$return[ $id ] = clone $this->cache[ $key ];
+					} else {
+						$return[ $id ] = $this->cache[ $key ];
+					}
+				} elseif ( in_array( $group, $this->no_mc_groups, true ) ) {
+					++$this->stats['miss'];
+					$this->cache[ $key ] = false;
+					$return[ $id ]       = false;
+				} else {
+					// Placeholder keeps the result in input order; the fetch loop below overwrites it.
+					$return[ $id ] = false;
+					$gets[ $id ]   = $key;
+				}
+			}
+
+			if ( ! empty( $gets ) ) {
+				$mc      =& $this->get_mc( $group );
+				$results = $mc->getMulti( array_values( $gets ) );
+
+				if ( ! is_array( $results ) ) {
+					$results = [];
+				}
+
+				foreach ( $gets as $id => $key ) {
+					// A forced read must not leave a value the server no longer has in the runtime cache.
+					unset( $this->cache[ $key ] );
+
+					if ( ! array_key_exists( $key, $results ) ) {
+						++$this->stats['miss'];
+						$return[ $id ] = false;
+						continue;
+					}
+
+					$value = $results[ $key ];
+					++$this->stats['get'];
+
+					if ( 'checkthedatabaseplease' === $value ) {
+						$return[ $id ] = false;
+						continue;
+					}
+
+					$this->cache[ $key ] = $value;
+
+					if ( is_object( $value ) ) {
+						$return[ $id ] = clone $value;
+					} else {
+						$return[ $id ] = $value;
+					}
+				}
+
+				if ( $this->debug ) {
+					$this->group_ops[ $group ][] = 'get_multiple ' . implode( ' ', array_keys( $gets ) );
+				}
+			}
+
+			return $return;
+		}
+
+		/**
+		 * Stores multiple values, delegating to set() per key so every key reports its own result.
+		 *
+		 * @param array<int|string, mixed> $data   Values keyed by cache key.
+		 * @param string                   $group  Cache group.
+		 * @param int                      $expire Expiration in seconds, 0 for the default.
+		 *
+		 * @return array<int|string, bool> Results keyed by the given keys.
+		 */
+		public function set_multiple( array $data, $group = 'default', $expire = 0 ): array {
+			if ( empty( $group ) ) {
+				$group = 'default';
+			}
+
+			$return = [];
+
+			// setMulti reports only its last write and loops per key internally anyway, so write per key.
+			foreach ( $data as $id => $value ) {
+				$return[ $id ] = $this->set( $id, $value, $group, $expire );
+			}
+
+			return $return;
+		}
+
+		/**
+		 * Adds multiple values, delegating to add() per key to preserve its add-if-absent semantics.
+		 *
+		 * @param array<int|string, mixed> $data   Values keyed by cache key.
+		 * @param string                   $group  Cache group.
+		 * @param int                      $expire Expiration in seconds, 0 for the default.
+		 *
+		 * @return array<int|string, bool> Results keyed by the given keys.
+		 */
+		public function add_multiple( array $data, $group = 'default', $expire = 0 ): array {
+			$return = [];
+
+			foreach ( $data as $id => $value ) {
+				$return[ $id ] = (bool) $this->add( $id, $value, $group, $expire );
+			}
+
+			return $return;
+		}
+
+		/**
+		 * Deletes multiple keys, delegating to delete() per key.
+		 *
+		 * @param array<int, int|string> $ids   Array of keys to delete.
+		 * @param string                 $group Cache group.
+		 *
+		 * @return array<int|string, bool> Results keyed by the given keys.
+		 */
+		public function delete_multiple( array $ids, $group = 'default' ): array {
+			$return = [];
+
+			foreach ( $ids as $id ) {
+				$return[ $id ] = (bool) $this->delete( $id, $group );
+			}
+
+			return $return;
+		}
+
+		/**
+		 * Clears the in-process runtime cache and debug log without touching memcached.
+		 *
+		 * @return bool
+		 */
+		public function flush_runtime(): bool {
+			$this->cache     = [];
+			$this->group_ops = [];
+
+			return true;
+		}
+
+		/**
 		 * Builds the full memcached key for a key and group pair.
 		 *
 		 * @param string $key   Cache key.
@@ -635,7 +888,7 @@ if ( class_exists( 'Memcached' ) ) {
 		 */
 		public function replace( $id, $data, $group = 'default', $expire = 0 ): bool {
 			$key    = $this->key( $id, $group );
-			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$expire = $this->expiration( $expire );
 			$mc     =& $this->get_mc( $group );
 
 			if ( is_object( $data ) ) {
@@ -676,7 +929,7 @@ if ( class_exists( 'Memcached' ) ) {
 				return true;
 			}
 
-			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$expire = $this->expiration( $expire );
 			$mc     =& $this->get_mc( $group );
 			$result = $mc->set( $key, $data, $expire );
 
@@ -695,7 +948,7 @@ if ( class_exists( 'Memcached' ) ) {
 		public function set_multi( $items, $expire = 0, $group = 'default' ): void {
 			$sets   = [];
 			$mc     =& $this->get_mc( $group );
-			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+			$expire = $this->expiration( $expire );
 
 			foreach ( $items as $i => $item ) {
 				if ( empty( $item[2] ) ) {
@@ -725,6 +978,23 @@ if ( class_exists( 'Memcached' ) ) {
 			if ( ! empty( $sets ) ) {
 				$mc->setMulti( $sets, $expire );
 			}
+		}
+
+		/**
+		 * Normalizes an expiration so memcached does not read more than 30 days as a past timestamp.
+		 *
+		 * @param int $expire Expiration in seconds, 0 for the default.
+		 *
+		 * @return int
+		 */
+		private function expiration( $expire ): int {
+			$expire = ( 0 === (int) $expire ) ? $this->default_expiration : (int) $expire;
+
+			// Above 30 days memcached expects a Unix timestamp; a value beyond now already is one.
+			$thirty_days     = 30 * DAY_IN_SECONDS;
+			$is_relative_ttl = $expire <= time();
+
+			return ( $expire > $thirty_days && $is_relative_ttl ) ? time() + $expire : $expire;
 		}
 
 		/**
@@ -832,24 +1102,7 @@ if ( class_exists( 'Memcached' ) ) {
 			}
 
 			foreach ( $buckets as $bucket => $servers ) {
-				$this->mc[ $bucket ] = new Memcached();
-
-				$instances = [];
-				foreach ( $servers as $server ) {
-					$parts = explode( ':', $server );
-					$node  = $parts[0];
-					$port  = $parts[1] ?? '';
-					if ( empty( $port ) ) {
-						$port = ini_get( 'memcache.default_port' );
-					}
-					$port = intval( $port );
-					if ( ! $port ) {
-						$port = 11211;
-					}
-
-					$instances[] = [ $node, $port, 1 ];
-				}
-				$this->mc[ $bucket ]->addServers( $instances );
+				$this->mc[ $bucket ] = $this->client_for( $bucket, (array) $servers );
 			}
 
 			global $blog_id, $table_prefix;
@@ -863,6 +1116,73 @@ if ( class_exists( 'Memcached' ) ) {
 
 			$this->cache_hits   =& $this->stats['get'];
 			$this->cache_misses =& $this->stats['miss'];
+		}
+
+		/**
+		 * The persistent client for a bucket, configured on its first use in a php-fpm worker.
+		 *
+		 * @param int|string $bucket  Bucket name.
+		 * @param string[]   $servers Servers as host:port strings.
+		 *
+		 * @return Memcached
+		 */
+		private function client_for( $bucket, array $servers ): Memcached {
+			$options = $this->client_options( $bucket );
+
+			// Servers and options are part of the persistent id so a config change gets a fresh handle.
+			$config_hash = md5( implode( ',', $servers ) . '|' . http_build_query( $options ) );
+			$client      = new Memcached( 'wp-' . $bucket . '-' . $config_hash );
+
+			// Persistent instances keep their server list and options across requests, so configure them only once.
+			if ( count( $client->getServerList() ) ) {
+				return $client;
+			}
+
+			$client->setOptions( $options );
+
+			$instances = [];
+			foreach ( $servers as $server ) {
+				$parts = explode( ':', $server );
+				$node  = $parts[0];
+				$port  = $parts[1] ?? '';
+				if ( empty( $port ) ) {
+					$port = ini_get( 'memcache.default_port' );
+				}
+				$port = intval( $port );
+				if ( ! $port ) {
+					$port = 11211;
+				}
+
+				$instances[] = [ $node, $port, 1 ];
+			}
+			$client->addServers( $instances );
+
+			return $client;
+		}
+
+		/**
+		 * The client options for a bucket: the tuned defaults passed through the wp_memcached/client_options filter.
+		 *
+		 * @param int|string $bucket Bucket name.
+		 *
+		 * @return array<int, mixed>
+		 */
+		private function client_options( $bucket ): array {
+			$timeout = defined( 'WP_MEMCACHED_CONNECT_TIMEOUT' ) ? (int) WP_MEMCACHED_CONNECT_TIMEOUT : 500;
+			$options = [
+				Memcached::OPT_TCP_NODELAY          => true,
+				Memcached::OPT_LIBKETAMA_COMPATIBLE => true,
+				Memcached::OPT_CONNECT_TIMEOUT      => $timeout,
+			];
+
+			// Runs before plugins load; register via the pre-initialized $wp_filter global in wp-config to use it.
+			if ( ! function_exists( 'apply_filters' ) ) {
+				return $options;
+			}
+
+			$filtered = apply_filters( 'wp_memcached/client_options', $options, $bucket );
+
+			return is_array( $filtered ) ? $filtered : $options;
 		}
 	}
 } elseif ( function_exists( 'wp_using_ext_object_cache' ) ) {
