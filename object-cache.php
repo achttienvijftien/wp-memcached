@@ -746,6 +746,9 @@ if ( class_exists( 'Memcached' ) ) {
 				}
 
 				foreach ( $gets as $id => $key ) {
+					// A forced read must not leave a value the server no longer has in the runtime cache.
+					unset( $this->cache[ $key ] );
+
 					if ( ! array_key_exists( $key, $results ) ) {
 						++$this->stats['miss'];
 						$return[ $id ] = false;

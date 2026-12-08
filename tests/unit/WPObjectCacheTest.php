@@ -257,6 +257,11 @@ class WPObjectCacheTest extends TestCase {
 		$this->cache->set( 'f', 'stale', 'grp' );
 		$this->raw->set( $this->cache->key( 'f', 'grp' ), 'fresh' );
 		$this->assertSame( [ 'f' => 'fresh' ], $this->cache->get_multiple( [ 'f' ], 'grp', true ) );
+
+		// A forced miss must also evict the stale runtime value.
+		$this->raw->delete( $this->cache->key( 'f', 'grp' ) );
+		$this->assertSame( [ 'f' => false ], $this->cache->get_multiple( [ 'f' ], 'grp', true ) );
+		$this->assertFalse( $this->cache->get( 'f', 'grp' ), 'A value gone from the server must not be served from the runtime cache.' );
 	}
 
 	public function test_get_multiple_clears_a_runtime_sentinel_like_get() {
