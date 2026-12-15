@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Bump `composer/installers` constraint from `^1.8 || ^2.0` to `^2.4.0` (path traversal fix, GHSA-cq4x-wmwc-7frq)
+
 ## [1.1.0] - 2024-12-05
 
 ### Changed
