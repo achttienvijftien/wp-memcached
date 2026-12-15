@@ -3,7 +3,7 @@
  * Plugin Name: WP Memcached
  * Plugin URI: https://github.com/achttienvijftien/wp-memcached
  * Description: The real Memcached (not Memcache) backend for the WP Object Cache.
- * Version: 1.1.0
+ * Version: 1.1.1
  * Requires PHP: 8.0
  * Tested up to: 6.7.1
  * Author: 1815

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-15
+
 ### Changed
 
 - Bump `composer/installers` constraint from `^1.8 || ^2.0` to `^2.4.0` (path traversal fix, GHSA-cq4x-wmwc-7frq)
@@ -65,7 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release
 
-[unreleased]: https://github.com/achttienvijftien/wp-memcached/compare/1.1.0...main
+[unreleased]: https://github.com/achttienvijftien/wp-memcached/compare/1.1.1...main
+
+[1.1.1]: https://github.com/achttienvijftien/wp-memcached/compare/1.1.0...1.1.1
 
 [1.1.0]: https://github.com/achttienvijftien/wp-memcached/compare/1.0.0...1.1.0
 
