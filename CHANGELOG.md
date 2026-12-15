@@ -19,7 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bring the drop-in to the `achttienvijftien/building-techniques` coding standard (behavior-neutral): full docblocks, strict comparisons, explicit boolean precedence, no error silencing. phpcs now reports zero violations.
 - Native return types on all `WP_Object_Cache` methods; parameters stay untyped on purpose since WordPress core calls them with mixed values. `flush()` now returns a real boolean instead of an int.
 - The per-operation debug log (`group_ops`) is only recorded when debugging is enabled via `WP_MEMCACHED_DEBUG` or `WP_DEBUG`, removing per-request logging overhead in production. Stats counters are unaffected.
-- Bump `composer/installers` constraint from `^1.8 || ^2.0` to `^2.4.0` (path traversal fix, GHSA-cq4x-wmwc-7frq)
 
 ### Fixed
 
@@ -28,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Unused `WP_Object_Cache::$cache_enabled` property.
+
+## [1.1.1] - 2026-12-15
+
+### Changed
+
+- Bump `composer/installers` constraint from `^1.8 || ^2.0` to `^2.4.0` (path traversal fix, GHSA-cq4x-wmwc-7frq)
 
 ## [1.1.0] - 2024-12-05
 
@@ -83,7 +88,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release
 
-[unreleased]: https://github.com/achttienvijftien/wp-memcached/compare/1.1.0...main
+[unreleased]: https://github.com/achttienvijftien/wp-memcached/compare/1.1.1...main
+
+[1.1.1]: https://github.com/achttienvijftien/wp-memcached/compare/1.1.0...1.1.1
 
 [1.1.0]: https://github.com/achttienvijftien/wp-memcached/compare/1.0.0...1.1.0
 
